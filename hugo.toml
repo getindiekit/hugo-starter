@@ -1,0 +1,6 @@
+baseURL = "http://localhost:8080/"
+languageCode = "en"
+title = "An Indiekit site"
+
+[params]
+  indiekit = "http://localhost:3000"
