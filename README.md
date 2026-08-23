@@ -7,10 +7,19 @@ URLs Indiekit reports.
 ## Quick start
 
 Install Hugo (a single static binary — do not use a package manager version, which is
-often years old):
+often years old). Release assets embed the version, so resolve the latest tag first:
 
 ```sh
-curl -sfL https://github.com/gohugoio/hugo/releases/latest/download/hugo_extended_linux-amd64.tar.gz | tar -xz hugo
+mkdir -p .tools
+TAG=$(curl -sfL https://api.github.com/repos/gohugoio/hugo/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
+curl -sfL "https://github.com/gohugoio/hugo/releases/download/$TAG/hugo_extended_${TAG#v}_linux-amd64.tar.gz" | tar -xz -C .tools hugo
+export PATH="$PWD/.tools:$PATH"   # add to your shell profile to make it permanent
+```
+
+`.tools/` is gitignored, so the 60 MB binary never lands in your repo. Check it worked:
+
+```sh
+hugo version
 ```
 
 Then:
@@ -30,26 +39,66 @@ npm run build && npm run serve   # your site on :8080
 
 Publish a post in Indiekit and open the URL it gives you.
 
+When you deploy, set `INDIEKIT_URL` to where Indiekit actually runs before building.
+The `authorization_endpoint`, `token_endpoint` and `micropub` `<link rel>` tags are built
+from it, and the default is `http://localhost:3000` — which on a public site points every
+visitor at their own machine, so IndieAuth works for nobody.
+
 ## URLs
 
 `indiekit.config.js` sets `path` and `url` to the same shape for every post type, so
 `content/notes/hello.md` is reported and served as `/notes/hello`. Change the shape there
 and both halves stay in step.
 
-Hugo redirects `/notes/hello` to `/notes/hello/` with a `301`. That is normal — any browser
-or `curl -L` follows it. Tooling that expects a bare `200` will need `-L`.
+## How the Hugo starter differs
 
-Unlike the Eleventy and Jekyll starters, this one needs no permalink workaround: `preset-hugo`
-puts no date in either the filename or the URL, so there is nothing to reconcile. See
+The starters are the same idea per generator, but Hugo is not Eleventy and this one does
+not pretend otherwise. What is genuinely different here:
+
+**Layouts are not optional.** Hugo ships no default templates, so a site with no
+`layouts/` renders no HTML at all — only RSS XML. Eleventy renders Markdown with no layout.
+This is why `layouts/` is the point of this template rather than an extra.
+
+**The store writes the repository root, not `content/`.** Hugo wants posts under `content/`
+and uploads under `static/`, and one Indiekit store has to write both — so
+`indiekit.config.js` sets `directory: "./"` and puts `content/…` and `static/media/…` in the
+paths. The Eleventy sibling points its store straight at `content/`.
+
+**Hugo answers `301` and redirects to a trailing slash.** The URL Indiekit reports
+(`/notes/abc`) redirects to `/notes/abc/`. Browsers and `curl -L` follow it; tooling that
+expects a bare `200` needs to follow redirects.
+
+**`npm run build` needs no cleanup step**, because `hugo --cleanDestinationDir` removes
+output whose source is gone. The Eleventy sibling clears `_site` itself. Note the
+exception: `hugo server` does **not** prune — delete a post and the dev server keeps
+serving it until you run a clean build.
+
+**RSS, `tags/` and `categories/` come from stock Hugo**, not from anything this template
+adds. See "What this is not" below.
+
+**No permalink workaround is needed.** `preset-hugo` puts no date in either the filename or
+the URL, so there is nothing to reconcile. The Eleventy and Jekyll starters advertise dated
+URLs their generators do not serve — see
 [indiekit#902](https://github.com/getindiekit/indiekit/issues/902).
+
+**Front matter arrives camelCased.** Micropub's `bookmark-of` is `.Params.bookmarkOf` in a
+template, and `photo` is an array of objects (`.url`, `.alt`), not strings. That is why
+`layouts/_default/single.html` tests with `reflect.IsMap` — a naive `{{ . }}` renders Go map
+syntax into the page.
 
 ## What this is not
 
-No feeds, pagination, taxonomy pages, 404 page or theming, and deliberately **no Hugo theme** —
-the layouts in `layouts/` are the point. It is a floor to build on. Add what you need.
+No pagination, 404 page or theming, and deliberately **no Hugo theme** — the layouts in
+`layouts/` are the point. It is a floor to build on. Add what you need.
 
-Note that a Hugo site with no layouts renders no HTML at all, only RSS. If you delete
-`layouts/`, every URL will 404.
+You do get Hugo's own defaults, because they cost nothing to keep: RSS feeds at
+`index.xml`, and `tags/`/`categories/` pages. `layouts/_default/list.html` is the plain
+list template that renders those (and each section index) — without it Hugo warns on every
+build that the `taxonomy` and `term` kinds have no layout, and `/tags/<term>/` emits no
+HTML at all.
+
+Note that Hugo renders HTML only where a layout exists: if you delete `layouts/`, every
+URL will 404.
 
 ## Adding a post type
 

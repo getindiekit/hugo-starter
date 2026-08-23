@@ -1,6 +1,10 @@
 baseURL = "http://localhost:8080/"
-languageCode = "en"
+locale = "en"
 title = "An Indiekit site"
 
 [params]
   indiekit = "http://localhost:3000"
+
+# Hugo only exposes environment variables that match this allowlist.
+[security.funcs]
+  getenv = ['^HUGO_', '^CI$', '^INDIEKIT_URL$']

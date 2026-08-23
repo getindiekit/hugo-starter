@@ -1,0 +1,12 @@
+{{/* Hugo's lookup falls back to _default/list.html for the section, taxonomy and
+     term kinds. Without it every build warns that those kinds have no layout,
+     and /tags/<term>/ emits no HTML at all. */}}
+{{ define "main" }}
+<p><a href="/">&larr; index</a></p>
+<h1>{{ .Title }}</h1>
+<ul>
+{{ range .Pages }}
+  <li><a href="{{ .RelPermalink }}">{{ if .Title }}{{ .Title }}{{ else }}{{ .RelPermalink }}{{ end }}</a></li>
+{{ end }}
+</ul>
+{{ end }}
