@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
+import fs, { rmSync } from "node:fs";
 import process from "node:process";
 
 import jwt from "jsonwebtoken";
 
 import { captureLocalStore } from "./local-store-guard.mjs";
+
+if (fs.existsSync(".env")) process.loadEnvFile(".env");
 
 const INDIEKIT = process.env.INDIEKIT_URL || "http://localhost:3000";
 const SITE = process.env.PUBLICATION_URL || "http://localhost:8080";
@@ -35,9 +38,10 @@ const token = jwt.sign({ me: SITE, scope: "create delete" }, SECRET, {
   expiresIn: "10m",
 });
 
-/** Hugo's own output cleaner removes files whose source is gone. */
-const build = () =>
-  execFileSync("hugo", ["--cleanDestinationDir", "--quiet"], { stdio: "ignore" });
+const build = () => {
+  rmSync("public", { recursive: true, force: true });
+  execFileSync("hugo", ["--quiet"], { stdio: "ignore" });
+};
 
 /** Poll a URL until it returns the wanted status, following redirects. */
 const poll = async (url, want, timeoutMs = 20_000) => {

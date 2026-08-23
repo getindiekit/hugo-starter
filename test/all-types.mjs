@@ -1,28 +1,41 @@
 import { execFileSync } from "node:child_process";
+import fs, { rmSync } from "node:fs";
 import process from "node:process";
 
 import jwt from "jsonwebtoken";
 
 import { captureLocalStore } from "./local-store-guard.mjs";
 
+if (fs.existsSync(".env")) process.loadEnvFile(".env");
+
 const INDIEKIT = process.env.INDIEKIT_URL || "http://localhost:3000";
 const SITE = process.env.PUBLICATION_URL || "http://localhost:8080";
+const SECRET = process.env.SECRET;
 
-if (!process.env.SECRET) {
+if (!SECRET) {
   console.error("SECRET is not set. Copy .env.example to .env and fill it in.");
   process.exit(1);
 }
 
-const token = jwt.sign({ me: SITE, scope: "create media" }, process.env.SECRET, {
+const token = jwt.sign({ me: SITE, scope: "create media" }, SECRET, {
   expiresIn: "10m",
 });
 
-const storeGained = captureLocalStore("content");
+const LIKED = "https://example.com/y";
 
-// Upload a 1x1 GIF FIRST, so the photo post references an image that really
-// exists on this site. A photo post pointing at an off-site URL only proves a
-// string was copied into an attribute; it never exercises the flow a user
-// actually takes -- upload, then post referencing the upload.
+// Every other type below gets a run-unique slug for free: with no `name`,
+// @indiekit/endpoint-micropub slugs from the publish timestamp. The article
+// has a `name`, so it slugs from that instead — a constant name means a
+// constant path, and store-file-system's createFile() silently no-ops when
+// the path already exists (no write, no error, still a 202 + Location). That
+// makes a second run against a non-empty store publish nothing and abort on
+// the store guard. Keep the name run-unique.
+const RUN_ID = Date.now();
+
+// Upload a 1×1 GIF FIRST, so the photo post can reference an image that really
+// exists on this site. Testing a photo post against an off-site URL proves only
+// that a string was copied into an attribute — it never exercises the flow a
+// user actually takes: upload, then post referencing the upload.
 const gif = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
   "base64",
@@ -50,17 +63,53 @@ if (!PHOTO) {
 // Compare paths, which holds whichever form is stored.
 const PHOTO_PATH = new URL(PHOTO, SITE).pathname;
 
+// [type, properties, strings the page must contain, strings it must not]
 const TYPES = [
-  ["article", { name: "An Article", content: "MARKER_article" }],
-  ["note", { content: "MARKER_note" }],
-  ["bookmark", { "bookmark-of": "https://example.com/x", content: "MARKER_bookmark" }],
-  ["like", { "like-of": "https://example.com/y", content: "MARKER_like" }],
-  ["reply", { "in-reply-to": "https://example.com/z", content: "MARKER_reply" }],
-  ["photo", { photo: PHOTO, content: "MARKER_photo" }],
+  ["article", { name: `An Article ${RUN_ID}`, content: "MARKER_article" }, ["MARKER_article"]],
+  ["note", { content: "MARKER_note" }, ["MARKER_note"]],
+  ["bookmark", { "bookmark-of": "https://example.com/x", content: "MARKER_bookmark" }, ["MARKER_bookmark"]],
+  ["like", { "like-of": LIKED }, [LIKED]],
+  ["reply", { "in-reply-to": "https://example.com/z", content: "MARKER_reply" }, ["MARKER_reply"]],
+  // "map[url:…]" is what a template that stringifies the photo object instead
+  // of reading `.url` emits — Go's fmt renders a map this way. It contains the
+  // photo path, so the positive PHOTO_PATH assertion alone would pass even
+  // with the bug present; banning the map dump catches it.
+  ["photo", { photo: PHOTO, content: "MARKER_photo" }, ["MARKER_photo", PHOTO_PATH], ["map[url:"]],
 ];
 
+let failed = 0;
+const check = (name, ok, detail = "") => {
+  if (!ok) failed++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name.padEnd(9)} ${detail}`);
+};
+
+/** Run an assertion step; a thrown error (null Location, bad fetch, missing
+ * marker) becomes a FAIL for `name` instead of crashing the script. */
+const step = async (name, fn) => {
+  try {
+    await fn();
+  } catch (error) {
+    check(name, false, error.message);
+  }
+};
+
+/** These tests publish. If INDIEKIT_URL answers from an Indiekit that is not
+ * this repo's, the write lands in someone else's store — so bail out before
+ * building anything. */
+const localStoreHasNewPost = captureLocalStore("content");
+const assertLocalStore = () => {
+  if (localStoreHasNewPost()) return;
+  console.error(
+    `No new .md file appeared under ./content after publishing to ${INDIEKIT}.\n` +
+      `That is not the Indiekit this repo configures, and these tests write\n` +
+      `posts. Aborting rather than touching an instance we do not own.\n` +
+      `Set INDIEKIT_URL to your own instance (default http://localhost:3000).`,
+  );
+  process.exit(1);
+};
+
 const published = [];
-for (const [type, properties] of TYPES) {
+for (const [type, properties, wants, banned = []] of TYPES) {
   const response = await fetch(`${INDIEKIT}/micropub`, {
     method: "POST",
     headers: {
@@ -69,54 +118,44 @@ for (const [type, properties] of TYPES) {
     },
     body: new URLSearchParams({ h: "entry", ...properties }),
   });
-  published.push([type, response.headers.get("location")]);
-}
-
-// Refuse to build against an Indiekit that does not write to this repo's store.
-if (!storeGained()) {
-  console.error(
-    `\nNo new .md file appeared under ./content after publishing to ${INDIEKIT}.\n` +
-      "That is not the Indiekit this repo configures. Aborting.",
-  );
-  process.exit(1);
+  const location = response.headers.get("location");
+  if (location) assertLocalStore();
+  published.push([type, location, wants, banned]);
 }
 
 // The uploaded image itself must be served — the photo post above links to it.
-published.push(["media", PHOTO]);
+published.push(["media", PHOTO, [], []]);
 
-execFileSync("hugo", ["--cleanDestinationDir", "--quiet"], { stdio: "ignore" });
+rmSync("public", { recursive: true, force: true });
+execFileSync("hugo", ["--quiet"], { stdio: "ignore" });
 
-let failed = 0;
-for (const [type, url] of published) {
-  const response = await fetch(url, { redirect: "follow" });
-  let ok = response.status === 200;
-  let detail = `${response.status}`;
+for (const [type, url, wants, banned] of published) {
+  await step(type, async () => {
+    if (!url) throw new Error("publish returned no Location header");
+    const response = await fetch(url, { redirect: "follow" });
+    if (response.status !== 200) throw new Error(`${response.status} ${url}`);
 
-  // The uploaded image must be served AS an image — an HTML error page also
-  // returns 200, so the status alone proves nothing.
-  if (ok && type === "media") {
-    const contentType = response.headers.get("content-type") || "";
-    if (!contentType.startsWith("image/")) {
-      ok = false;
-      detail += ` served as ${contentType || "no content-type"}, not an image`;
+    // The upload must be served AS an image — an HTML error page also returns
+    // 200, so the status alone proves nothing.
+    if (type === "media") {
+      const contentType = response.headers.get("content-type") || "";
+      if (!contentType.startsWith("image/")) {
+        throw new Error(
+          `${url} served as ${contentType || "no content-type"}, not an image`,
+        );
+      }
+      return check(type, true, url);
     }
-  }
 
-  // Everything else is HTML and must contain its own marker — a page rendering
-  // "map[url:…]" is still a 200, which is how a photo bug ships green.
-  if (ok && type !== "media") {
-    const body = await response.text();
-    if (!body.includes(`MARKER_${type}`)) {
-      ok = false;
-      detail += ` lacks MARKER_${type}`;
-    } else if (type === "photo" && !body.includes(PHOTO_PATH)) {
-      ok = false;
-      detail += ` page lacks ${PHOTO_PATH}`;
-    }
-  }
-
-  if (!ok) failed++;
-  console.log(`${ok ? "ok  " : "FAIL"} ${type.padEnd(9)} ${detail} ${url}`);
+    const html = await response.text();
+    const problems = [
+      ...wants.filter((w) => !html.includes(w)).map((w) => `lacks ${w}`),
+      ...banned.filter((b) => html.includes(b)).map((b) => `contains ${b}`),
+    ];
+    if (problems.length) throw new Error(`${url} ${problems.join("; ")}`);
+    check(type, true, url);
+  });
 }
+
 console.log(`\n${published.length - failed}/${published.length} resolve`);
 process.exit(failed === 0 ? 0 : 1);

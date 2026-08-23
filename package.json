@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "indiekit serve",
-    "build": "hugo --cleanDestinationDir",
+    "build": "node -e \"require('node:fs').rmSync('public',{recursive:true,force:true})\" && hugo",
     "serve": "npx http-server public -p 8080 -s",
     "smoke": "node test/smoke.mjs",
     "test:types": "node test/all-types.mjs"

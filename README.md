@@ -37,7 +37,9 @@ into `PASSWORD_SECRET`, and restart. Then in a second terminal:
 npm run build && npm run serve   # your site on :8080
 ```
 
-Publish a post in Indiekit and open the URL it gives you.
+Publish a post in Indiekit, then **re-run `npm run build`** and open the URL it gave you.
+Nothing watches for you: `npm run build` is one-shot, so a freshly published post 404s
+until you rebuild.
 
 When you deploy, set `INDIEKIT_URL` to where Indiekit actually runs before building.
 The `authorization_endpoint`, `token_endpoint` and `micropub` `<link rel>` tags are built
@@ -68,10 +70,13 @@ paths. The Eleventy sibling points its store straight at `content/`.
 (`/notes/abc`) redirects to `/notes/abc/`. Browsers and `curl -L` follow it; tooling that
 expects a bare `200` needs to follow redirects.
 
-**`npm run build` needs no cleanup step**, because `hugo --cleanDestinationDir` removes
-output whose source is gone. The Eleventy sibling clears `_site` itself. Note the
-exception: `hugo server` does **not** prune — delete a post and the dev server keeps
-serving it until you run a clean build.
+**`npm run build` clears `public/` itself**, same as the Eleventy sibling clears `_site`.
+Hugo's own `--cleanDestinationDir` flag only prunes output whose source is gone when a
+`static/` directory exists — this repo ships none (`static/media/` only appears at
+runtime, after the first upload), so on a fresh clone the flag silently does nothing and a
+deleted post's page keeps being served. `npm run build` no longer relies on it. Note the
+remaining exception: `hugo server` does **not** prune anything — delete a post and the dev
+server keeps serving it until you run a clean build.
 
 **RSS, `tags/` and `categories/` come from stock Hugo**, not from anything this template
 adds. See "What this is not" below.
@@ -127,4 +132,4 @@ Indiekit's Micropub `delete` action needs a database to track it
 ([indiekit#904](https://github.com/getindiekit/indiekit/issues/904)).
 
 If you need to remove a post, delete its Markdown file under `content/` and rebuild —
-`npm run build` runs `hugo --cleanDestinationDir`, so the stale page is always removed.
+`npm run build` clears `public/` before running Hugo, so the stale page is always removed.
