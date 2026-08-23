@@ -8,3 +8,4 @@ static/media/
 
 # A template should not pin transitive deps for people cloning months later
 package-lock.json
+.hugo_build.lock

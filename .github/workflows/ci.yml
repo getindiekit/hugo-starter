@@ -1,0 +1,36 @@
+name: smoke
+
+on: [push, pull_request]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    env:
+      SECRET: ci-secret-not-used-outside-this-job
+      PUBLICATION_URL: http://localhost:8080
+      INDIEKIT_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: "0.165.0"
+      - run: npm install
+      - name: Generate a password secret
+        run: |
+          HASH=$(node -e "require('bcrypt').hash('ci',10).then(h=>console.log(h))")
+          echo "PASSWORD_SECRET=$HASH" >> "$GITHUB_ENV"
+      - name: Start Indiekit
+        run: npx indiekit serve --port 3000 &
+      - name: Start static server
+        run: |
+          npm run build
+          npx http-server public -p 8080 -s &
+      - name: Wait for both
+        run: |
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:3000/ && break; sleep 1; done
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://localhost:8080/ && break; sleep 1; done
+      - run: npm run smoke
+      - run: npm run test:types
