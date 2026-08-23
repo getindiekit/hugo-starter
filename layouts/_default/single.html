@@ -1,0 +1,15 @@
+{{ define "main" }}
+<p><a href="/">&larr; index</a></p>
+<article class="h-entry">
+  {{ with .Title }}<h1 class="p-name">{{ . }}</h1>{{ end }}
+  {{ with .Date }}<time class="dt-published" datetime="{{ .Format "2006-01-02T15:04:05Z07:00" }}">{{ .Format "2 January 2006" }}</time>{{ end }}
+  {{ range .Params.photo }}
+    {{ if reflect.IsMap . }}<img class="u-photo" src="{{ .url }}" alt="{{ with .alt }}{{ . }}{{ end }}">
+    {{ else }}<img class="u-photo" src="{{ . }}" alt="">{{ end }}
+  {{ end }}
+  {{ with .Params.bookmarkOf }}<a class="u-bookmark-of" href="{{ . }}">{{ . }}</a>{{ end }}
+  {{ with .Params.likeOf }}<a class="u-like-of" href="{{ . }}">{{ . }}</a>{{ end }}
+  {{ with .Params.inReplyTo }}<a class="u-in-reply-to" href="{{ . }}">{{ . }}</a>{{ end }}
+  <div class="e-content">{{ .Content }}</div>
+</article>
+{{ end }}
