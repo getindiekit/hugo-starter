@@ -119,7 +119,7 @@ let skipped = 0;
 if (process.env.MONGO_URL) {
   await step("deleted post returns 404", async () => {
     if (!location) throw new Error("no Location header to delete");
-    await fetch(`${INDIEKIT}/micropub`, {
+    const deleted = await fetch(`${INDIEKIT}/micropub`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
@@ -127,6 +127,13 @@ if (process.env.MONGO_URL) {
       },
       body: new URLSearchParams({ action: "delete", url: location }),
     });
+    // Report the delete response. Without this, "Indiekit refused the delete"
+    // and "the generator left stale output" produce an identical failure.
+    if (!deleted.ok) {
+      throw new Error(
+        `delete request returned ${deleted.status}: ${(await deleted.text()).slice(0, 200)}`,
+      );
+    }
     build();
     await poll(location, 404);
     check("deleted post returns 404", true, path);
