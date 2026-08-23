@@ -19,13 +19,44 @@ const token = jwt.sign({ me: SITE, scope: "create media" }, process.env.SECRET, 
 
 const storeGained = captureLocalStore("content");
 
+// Upload a 1x1 GIF FIRST, so the photo post references an image that really
+// exists on this site. A photo post pointing at an off-site URL only proves a
+// string was copied into an attribute; it never exercises the flow a user
+// actually takes -- upload, then post referencing the upload.
+const gif = Buffer.from(
+  "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+  "base64",
+);
+const form = new FormData();
+form.append("file", new Blob([gif], { type: "image/gif" }), "pixel.gif");
+
+const upload = await fetch(`${INDIEKIT}/media`, {
+  method: "POST",
+  headers: { authorization: `Bearer ${token}` },
+  body: form,
+});
+const PHOTO = upload.headers.get("location");
+
+if (!PHOTO) {
+  console.error(
+    `Media upload to ${INDIEKIT}/media returned no Location header ` +
+      `(status ${upload.status}). The photo post cannot reference an uploaded image.`,
+  );
+  process.exit(1);
+}
+
+// Indiekit relativises media URLs that live on the publication's own host, so
+// the upload's absolute Location becomes a site-relative src in the post.
+// Compare paths, which holds whichever form is stored.
+const PHOTO_PATH = new URL(PHOTO, SITE).pathname;
+
 const TYPES = [
   ["article", { name: "An Article", content: "MARKER_article" }],
   ["note", { content: "MARKER_note" }],
   ["bookmark", { "bookmark-of": "https://example.com/x", content: "MARKER_bookmark" }],
   ["like", { "like-of": "https://example.com/y", content: "MARKER_like" }],
   ["reply", { "in-reply-to": "https://example.com/z", content: "MARKER_reply" }],
-  ["photo", { photo: "https://example.com/p.jpg", content: "MARKER_photo" }],
+  ["photo", { photo: PHOTO, content: "MARKER_photo" }],
 ];
 
 const published = [];
@@ -50,19 +81,8 @@ if (!storeGained()) {
   process.exit(1);
 }
 
-// A 1×1 GIF, so the upload path is exercised without a binary fixture in the repo.
-const gif = Buffer.from(
-  "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
-  "base64",
-);
-const form = new FormData();
-form.append("file", new Blob([gif], { type: "image/gif" }), "pixel.gif");
-const upload = await fetch(`${INDIEKIT}/media`, {
-  method: "POST",
-  headers: { authorization: `Bearer ${token}` },
-  body: form,
-});
-published.push(["media", upload.headers.get("location")]);
+// The uploaded image itself must be served — the photo post above links to it.
+published.push(["media", PHOTO]);
 
 execFileSync("hugo", ["--cleanDestinationDir", "--quiet"], { stdio: "ignore" });
 
@@ -72,17 +92,26 @@ for (const [type, url] of published) {
   let ok = response.status === 200;
   let detail = `${response.status}`;
 
-  // Media is a binary GIF; a 200 is the whole assertion. Everything else is
-  // HTML and must actually contain its own marker — a page rendering
+  // The uploaded image must be served AS an image — an HTML error page also
+  // returns 200, so the status alone proves nothing.
+  if (ok && type === "media") {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.startsWith("image/")) {
+      ok = false;
+      detail += ` served as ${contentType || "no content-type"}, not an image`;
+    }
+  }
+
+  // Everything else is HTML and must contain its own marker — a page rendering
   // "map[url:…]" is still a 200, which is how a photo bug ships green.
   if (ok && type !== "media") {
     const body = await response.text();
     if (!body.includes(`MARKER_${type}`)) {
       ok = false;
       detail += ` lacks MARKER_${type}`;
-    } else if (type === "photo" && !body.includes("https://example.com/p.jpg")) {
+    } else if (type === "photo" && !body.includes(PHOTO_PATH)) {
       ok = false;
-      detail += " photo src not rendered";
+      detail += ` page lacks ${PHOTO_PATH}`;
     }
   }
 
