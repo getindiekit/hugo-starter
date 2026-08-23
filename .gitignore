@@ -5,3 +5,6 @@ content/
 static/media/
 .env
 .tools/
+
+# A template should not pin transitive deps for people cloning months later
+package-lock.json
