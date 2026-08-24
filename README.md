@@ -48,9 +48,29 @@ visitor at their own machine, so IndieAuth works for nobody.
 
 ## URLs
 
-`indiekit.config.js` sets `path` and `url` to the same shape for every post type, so
-`content/notes/hello.md` is reported and served as `/notes/hello`. Change the shape there
-and both halves stay in step.
+**Default — dateless.** `indiekit.config.js` sets `path` and `url` to the same shape for
+every post type, so `content/notes/hello.md` is reported and served as `/notes/hello`.
+Change the shape there and both halves stay in step.
+
+**Dated URLs — opt-in.** If you want `/notes/2026/08/22/hello`, leave the content path
+alone and change two things. First the advertised URL in `indiekit.config.js`:
+
+```js
+url: `${section}/{yyyy}/{MM}/{dd}/{slug}`,   // path stays content/${section}/{slug}.md
+```
+
+then teach Hugo the matching pattern in `hugo.toml`:
+
+```toml
+[permalinks.page]
+  notes = "/notes/:year/:month/:day/:slug/"
+```
+
+One entry per section. Hugo takes the date from each post's front matter, which
+`preset-hugo` already writes, so the files themselves need no renaming.
+
+Verified against Hugo 0.165.0: `content/notes/hello.md` with a `date` builds to
+`public/notes/2026/08/24/hello/index.html`.
 
 ## How the Hugo starter differs
 
@@ -81,10 +101,12 @@ server keeps serving it until you run a clean build.
 **RSS, `tags/` and `categories/` come from stock Hugo**, not from anything this template
 adds. See "What this is not" below.
 
-**No permalink workaround is needed.** `preset-hugo` puts no date in either the filename or
-the URL, so there is nothing to reconcile. The Eleventy and Jekyll starters advertise dated
-URLs their generators do not serve — see
-[indiekit#902](https://github.com/getindiekit/indiekit/issues/902).
+**No permalink workaround is needed by default.** `preset-hugo` puts no date in either the
+filename or the URL, so there is nothing to reconcile. `preset-eleventy` and `preset-jekyll`
+advertise dated URLs their generators do not serve, which is why their starters override
+`postTypes` rather than take the preset defaults — see
+[indiekit#902](https://github.com/getindiekit/indiekit/issues/902). Opting Hugo *into* dated
+URLs does need a `[permalinks]` entry; see the URLs section.
 
 **Front matter arrives camelCased.** Micropub's `bookmark-of` is `.Params.bookmarkOf` in a
 template, and `photo` is an array of objects (`.url`, `.alt`), not strings. That is why
